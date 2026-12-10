@@ -43,31 +43,28 @@ pipeline {
 
         stage('Construir Imágenes Docker') {
             steps {
-                sh 'docker compose --env-file client/.env build --pull'
+                sh 'docker compose build --pull'
             }
         }
 
         stage('Desplegar Contenedores') {
             steps {
-                sh 'docker compose --env-file client/.env up -d --remove-orphans'
+                sh 'docker compose up -d --remove-orphans'
             }
         }
 
         stage('Verificar Salud del Servicio') {
             steps {
                 sh '''
-                    set +x
-                    CLIENT_PORT=$(grep -E '^CLIENT_PORT=' client/.env | tail -n1 | cut -d'=' -f2- | tr -d '[:space:]')
-                    CLIENT_PORT=${CLIENT_PORT:-8085}
                     for i in $(seq 1 20); do
-                        if curl -fsS "http://127.0.0.1:${CLIENT_PORT}/api/health" >/dev/null; then
-                            echo "EduGane desplegado y saludable en puerto ${CLIENT_PORT}"
+                        if docker exec edugane-client wget -qO- http://127.0.0.1/api/health >/dev/null 2>&1; then
+                            echo "EduGane desplegado y saludable en red-gane-int (http://edugane-client:80)"
                             exit 0
                         fi
                         sleep 3
                     done
                     echo "Error: el servicio no respondió a tiempo"
-                    docker compose --env-file client/.env logs --tail=50
+                    docker compose logs --tail=50
                     exit 1
                 '''
             }

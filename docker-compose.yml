@@ -23,8 +23,6 @@ services:
     depends_on:
       edugane-server:
         condition: service_healthy
-    ports:
-      - "${CLIENT_PORT:-8085}:80"
     networks:
       - red-gane-int
 
