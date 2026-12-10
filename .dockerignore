@@ -1,0 +1,8 @@
+*
+!client
+!nginx.conf
+client/node_modules
+client/dist
+client/.astro
+client/.git
+client/.vscode
