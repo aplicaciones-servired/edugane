@@ -4,13 +4,14 @@ import {
   AwardIcon,
   BookOpenIcon,
   CompassIcon,
+  HelpCircleIcon,
   LogOutIcon,
   MenuIcon,
   SettingsIcon,
   XIcon
 } from './Icons';
 
-export type AppView = 'dashboard' | 'catalog' | 'course' | 'certificates' | 'admin';
+export type AppView = 'dashboard' | 'catalog' | 'course' | 'certificates' | 'admin' | 'guide';
 
 interface NavbarProps {
   user: PublicUser;
@@ -38,7 +39,8 @@ export function Navbar({ user, activeView, onNavigate, onLogout }: NavbarProps) 
     { id: 'dashboard', label: 'Mi Aprendizaje', icon: BookOpenIcon, visible: true },
     { id: 'catalog', label: 'Catálogo', icon: CompassIcon, visible: canManage },
     { id: 'certificates', label: 'Certificados', icon: AwardIcon, visible: true },
-    { id: 'admin', label: 'Gestión Docente', icon: SettingsIcon, visible: canManage }
+    { id: 'admin', label: 'Gestión Docente', icon: SettingsIcon, visible: canManage },
+    { id: 'guide', label: 'Guía', icon: HelpCircleIcon, visible: true }
   ];
 
   const handleNav = (view: AppView) => {

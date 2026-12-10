@@ -100,4 +100,9 @@
     width: 100% !important;
     max-width: 100% !important;
   }
+  .print-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none !important;
+  }
 }

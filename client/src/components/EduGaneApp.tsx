@@ -6,6 +6,7 @@ import { AuthView } from './AuthView';
 import { CertificatesView } from './CertificatesView';
 import { CourseCatalog } from './CourseCatalog';
 import { CoursePlayer } from './CoursePlayer';
+import { GuideView } from './GuideView';
 import { type AppView, Navbar } from './Navbar';
 import { StudentDashboard } from './StudentDashboard';
 
@@ -23,7 +24,8 @@ function readUrlState(): { view: AppView; courseId?: string; lessonId?: string }
     rawView === 'catalog' ||
     rawView === 'course' ||
     rawView === 'certificates' ||
-    rawView === 'admin'
+    rawView === 'admin' ||
+    rawView === 'guide'
       ? rawView
       : 'dashboard';
   return {
@@ -176,7 +178,11 @@ export function EduGaneApp() {
 
         {view === 'admin' &&
           (user.role === 'instructor' || user.role === 'admin' ? (
-            <AdminPanel currentUser={user} onNotify={notify} />
+            <AdminPanel
+              currentUser={user}
+              onNotify={notify}
+              onOpenGuide={() => handleNavigate('guide')}
+            />
           ) : (
             <StudentDashboard
               onOpenCourse={handleOpenCourse}
@@ -184,6 +190,14 @@ export function EduGaneApp() {
               onNotify={notify}
             />
           ))}
+
+        {view === 'guide' && (
+          <GuideView
+            user={user}
+            onGoAdmin={() => handleNavigate('admin')}
+            onGoDashboard={() => handleNavigate('dashboard')}
+          />
+        )}
       </main>
 
       {toast && (

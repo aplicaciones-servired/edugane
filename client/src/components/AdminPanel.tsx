@@ -43,6 +43,7 @@ import {
 interface AdminPanelProps {
   currentUser: PublicUser;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
+  onOpenGuide?: () => void;
 }
 
 const GRADIENTS = [
@@ -52,7 +53,7 @@ const GRADIENTS = [
   { label: 'Violeta', value: 'from-violet-600 via-purple-600 to-fuchsia-600' }
 ];
 
-export function AdminPanel({ currentUser, onNotify }: AdminPanelProps) {
+export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelProps) {
   const [tab, setTab] = useState<'overview' | 'quizzes' | 'courses' | 'users'>('courses');
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
   const [quizSearch, setQuizSearch] = useState('');
@@ -369,7 +370,16 @@ export function AdminPanel({ currentUser, onNotify }: AdminPanelProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-         
+          {onOpenGuide && (
+            <button
+              type="button"
+              onClick={onOpenGuide}
+              className="inline-flex items-center gap-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-sm font-semibold px-4 py-2.5 shadow-2xs cursor-pointer"
+            >
+              <HelpCircleIcon className="w-4 h-4 text-indigo-600" />
+              <span>Guía de uso</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowNewModal(true)}
