@@ -2,7 +2,7 @@ FROM oven/bun:1.2-alpine
 
 WORKDIR /app
 
-COPY package.json bun.lock* ./
+COPY package.json ./
 RUN bun install --production
 
 COPY tsconfig.json ./
