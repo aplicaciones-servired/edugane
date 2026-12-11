@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchCurrentUser, logout } from '../lib/api';
+import { runViewTransition } from '../lib/viewTransition';
 import type { PublicUser } from '../types/lms';
 import { AdminPanel } from './AdminPanel';
 import { AuthView } from './AuthView';
@@ -86,34 +87,48 @@ export function EduGaneApp() {
   }, []);
 
   const handleAuthSuccess = (loggedUser: PublicUser) => {
-    setUser(loggedUser);
-    setView('dashboard');
+    runViewTransition(() => {
+      setUser(loggedUser);
+      setView('dashboard');
+    });
     syncUrl('dashboard');
     notify(`Bienvenido/a, ${loggedUser.name}`, 'success');
   };
 
   const handleLogout = async () => {
     await logout().catch(() => undefined);
-    setUser(null);
-    setView('dashboard');
-    setActiveCourseId(undefined);
+    runViewTransition(() => {
+      setUser(null);
+      setView('dashboard');
+      setActiveCourseId(undefined);
+    });
     syncUrl('dashboard');
   };
 
   const handleNavigate = (nextView: AppView) => {
-    setView(nextView);
-    if (nextView !== 'course') {
-      setActiveCourseId(undefined);
-      setActiveLessonId(undefined);
-    }
+    runViewTransition(() => {
+      setView(nextView);
+      if (nextView !== 'course') {
+        setActiveCourseId(undefined);
+        setActiveLessonId(undefined);
+      }
+    });
     syncUrl(nextView);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
   };
 
   const handleOpenCourse = (courseId: string, lessonId?: string) => {
-    setActiveCourseId(courseId);
-    setActiveLessonId(lessonId);
-    setView('course');
+    runViewTransition(() => {
+      setActiveCourseId(courseId);
+      setActiveLessonId(lessonId);
+      setView('course');
+    });
     syncUrl('course', courseId, lessonId);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
   };
 
   if (booting) {
@@ -140,8 +155,9 @@ export function EduGaneApp() {
         onLogout={handleLogout}
       />
 
-      <main className="flex-1">
-        {view === 'dashboard' && (
+      <main className="flex-1 edugane-main">
+        <div key={`${view}-${activeCourseId ?? ''}`} className="view-enter">
+          {view === 'dashboard' && (
           <StudentDashboard
             onOpenCourse={handleOpenCourse}
             onGoCertificates={() => handleNavigate('certificates')}
@@ -198,6 +214,7 @@ export function EduGaneApp() {
             onGoDashboard={() => handleNavigate('dashboard')}
           />
         )}
+        </div>
       </main>
 
       {toast && (

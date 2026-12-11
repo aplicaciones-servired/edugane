@@ -1,6 +1,6 @@
 import { inflateRawSync } from 'node:zlib';
 import type { UserRole } from '../types/lms.js';
-import { normalizeCedula } from './auth.js';
+import { normalizeCedula, normalizeUpperText } from './auth.js';
 
 export const MAX_EXCEL_BYTES = 5 * 1024 * 1024; // 5 MB
 const MAX_ZIP_ENTRIES = 200;
@@ -448,11 +448,13 @@ export function parseUsersSpreadsheet(buffer: Buffer, fileName: string): ParsedS
     const firstPart = (row[nameCol] || '').trim();
     const lastPart =
       lastNameCol !== -1 && lastNameCol !== nameCol ? (row[lastNameCol] || '').trim() : '';
-    const fullName = [firstPart, lastPart].filter(Boolean).join(' ').trim();
+    const fullName = normalizeUpperText([firstPart, lastPart].filter(Boolean).join(' '));
     const rawCedula = (row[cedulaCol] || '').trim();
     const cleanCedula = normalizeCedula(normalizeNumericCellString(rawCedula));
     const department =
-      deptCol !== -1 && row[deptCol]?.trim() ? row[deptCol].trim().slice(0, 100) : 'General';
+      deptCol !== -1 && row[deptCol]?.trim()
+        ? normalizeUpperText(row[deptCol]).slice(0, 100)
+        : 'GENERAL';
     const email = emailCol !== -1 && row[emailCol]?.trim() ? row[emailCol].trim().toLowerCase() : '';
     const role = roleCol !== -1 && row[roleCol]?.trim() ? parseRoleCell(row[roleCol]) : 'student';
 
@@ -572,8 +574,8 @@ function indexToColumnLetters(index: number): string {
 export function buildUsersTemplateXlsx(): Buffer {
   const sampleRows = [
     ['Nombre completo', 'Cedula', 'Area', 'Correo', 'Rol'],
-    ['Ana Maria Perez', '1020304050', 'Operaciones', 'ana.perez@empresa.com', 'Estudiante'],
-    ['Carlos Andres Gomez', '1098765432', 'Comercial', '', 'Estudiante']
+    ['ANA MARIA PEREZ', '1020304050', 'OPERACIONES', 'ana.perez@empresa.com', 'Estudiante'],
+    ['CARLOS ANDRES GOMEZ', '1098765432', 'COMERCIAL', '', 'Estudiante']
   ];
 
   const rowsXml = sampleRows

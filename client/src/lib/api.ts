@@ -152,6 +152,29 @@ export async function deleteAdminUser(userId: string): Promise<void> {
   await apiClient.delete(`/admin/users/${userId}`);
 }
 
+export interface DepartmentItem {
+  id: string;
+  name: string;
+  createdAt: string;
+  usersCount: number;
+}
+
+export async function fetchAdminDepartments(): Promise<DepartmentItem[]> {
+  const { data } = await apiClient.get<{ departments: DepartmentItem[] }>('/admin/departments');
+  return data.departments;
+}
+
+export async function createAdminDepartment(name: string): Promise<DepartmentItem> {
+  const { data } = await apiClient.post<{ department: DepartmentItem }>('/admin/departments', {
+    name
+  });
+  return data.department;
+}
+
+export async function deleteAdminDepartment(id: string): Promise<void> {
+  await apiClient.delete(`/admin/departments/${id}`);
+}
+
 export interface BulkImportPreviewRow {
   rowNumber: number;
   name: string;

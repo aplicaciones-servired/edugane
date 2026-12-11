@@ -6,6 +6,7 @@ import {
   getApiErrorMessage,
   getVideoStreamProxyUrl
 } from '../lib/api';
+import { runViewTransition } from '../lib/viewTransition';
 import type {
   CourseDetailResponse,
   Lesson,
@@ -225,7 +226,7 @@ export function CoursePlayer({
         onNotify('¡Felicitaciones! Completaste el curso al 100%.', 'success');
         setShowCertificate(true);
       } else if (nextLesson) {
-        setActiveLessonId(nextLesson.id);
+        runViewTransition(() => setActiveLessonId(nextLesson.id));
         onNotify('Lección completada.', 'success');
       } else {
         onNotify('Progreso guardado.', 'success');
@@ -373,7 +374,7 @@ export function CoursePlayer({
                             <button
                               key={lesson.id}
                               type="button"
-                              onClick={() => setActiveLessonId(lesson.id)}
+                              onClick={() => runViewTransition(() => setActiveLessonId(lesson.id))}
                               className={`w-full text-left rounded-xl px-3 py-2.5 flex items-start gap-2.5 transition cursor-pointer ${
                                 isActive
                                   ? 'bg-indigo-50 text-indigo-900 ring-1 ring-indigo-200'
@@ -423,7 +424,10 @@ export function CoursePlayer({
               </p>
             </div>
           ) : (
-            <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs overflow-hidden">
+            <div
+              key={activeLesson.id}
+              className="lesson-enter bg-white rounded-3xl border border-slate-200/90 shadow-xs overflow-hidden"
+            >
               <div className="p-6 sm:p-8 space-y-6 max-w-3xl mx-auto">
                 {/* Encabezado de lección */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
@@ -561,7 +565,9 @@ export function CoursePlayer({
                 <button
                   type="button"
                   disabled={!prevLesson}
-                  onClick={() => prevLesson && setActiveLessonId(prevLesson.id)}
+                  onClick={() =>
+                    prevLesson && runViewTransition(() => setActiveLessonId(prevLesson.id))
+                  }
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 px-4 py-2.5 text-xs font-semibold text-slate-700 cursor-pointer disabled:cursor-default"
                 >
                   <ChevronLeftIcon className="w-4 h-4" />
@@ -596,7 +602,7 @@ export function CoursePlayer({
                   {activeLesson.type === 'quiz' && nextLesson && (
                     <button
                       type="button"
-                      onClick={() => setActiveLessonId(nextLesson.id)}
+                      onClick={() => runViewTransition(() => setActiveLessonId(nextLesson.id))}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 hover:bg-indigo-600 text-white px-4 py-2.5 text-xs font-semibold cursor-pointer"
                     >
                       <span>Siguiente lección</span>

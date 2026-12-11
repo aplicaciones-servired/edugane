@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   authorizeQuizAttempt,
+  createAdminDepartment,
   createAdminUser,
   createCourse,
+  deleteAdminDepartment,
   deleteAdminUser,
   deleteCourse,
   executeUsersExcelImport,
+  fetchAdminDepartments,
   fetchAdminOverview,
   fetchAdminUsers,
   fetchCourseAssignments,
@@ -19,8 +22,10 @@ import {
   updateCourse,
   updateUserRole,
   type BulkImportExecuteResponse,
-  type BulkImportPreviewResponse
+  type BulkImportPreviewResponse,
+  type DepartmentItem
 } from '../lib/api';
+import { runViewTransition } from '../lib/viewTransition';
 import type {
   AdminOverviewResponse,
   AdminQuizResultRow,
@@ -119,17 +124,26 @@ export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelPro
   const [executingImport, setExecutingImport] = useState(false);
   const [importResult, setImportResult] = useState<BulkImportExecuteResponse | null>(null);
 
+  // Catálogo administrado de Áreas (MAYÚSCULAS, sin duplicados)
+  const [departmentsCatalog, setDepartmentsCatalog] = useState<DepartmentItem[]>([]);
+  const [showDepartmentsModal, setShowDepartmentsModal] = useState(false);
+  const [newDepartmentName, setNewDepartmentName] = useState('');
+  const [creatingDepartment, setCreatingDepartment] = useState(false);
+  const [deletingDeptId, setDeletingDeptId] = useState<string | null>(null);
+
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [ov, crs, usrs] = await Promise.all([
+      const [ov, crs, usrs, depts] = await Promise.all([
         fetchAdminOverview(),
         fetchCourses({ includeDrafts: true }),
-        fetchAdminUsers()
+        fetchAdminUsers(),
+        fetchAdminDepartments()
       ]);
       setOverview(ov);
       setCourses(crs.courses);
       setUsers(usrs);
+      setDepartmentsCatalog(depts);
     } catch (err) {
       onNotify(getApiErrorMessage(err), 'error');
     } finally {
@@ -142,13 +156,22 @@ export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelPro
   }, []);
 
   const departments = useMemo(() => {
-    return Array.from(new Set(users.map((u) => u.department).filter(Boolean))).sort();
-  }, [users]);
+    const names = departmentsCatalog.map((d) => d.name);
+    if (names.length > 0) return names;
+    return Array.from(
+      new Set(users.map((u) => u.department.trim().toUpperCase()).filter(Boolean))
+    ).sort();
+  }, [departmentsCatalog, users]);
 
   const filteredAssignUsers = useMemo(() => {
     const q = assignUserSearch.trim().toLowerCase();
     return users.filter((u) => {
-      if (assignDeptFilter !== 'Todas' && u.department !== assignDeptFilter) return false;
+      if (
+        assignDeptFilter !== 'Todas' &&
+        u.department.trim().toUpperCase() !== assignDeptFilter.trim().toUpperCase()
+      ) {
+        return false;
+      }
       if (q) {
         const hay = `${u.name} ${u.cedula} ${u.department} ${u.email ?? ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -267,16 +290,25 @@ export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelPro
     }
   };
 
+  const openNewUserModal = () => {
+    setNewUserDepartment(departmentsCatalog[0]?.name ?? departments[0] ?? 'GENERAL');
+    setShowNewUserModal(true);
+  };
+
   const handleCreateUser = async (e: FormEvent) => {
     e.preventDefault();
+    if (!newUserDepartment) {
+      onNotify('Selecciona un área de la lista.', 'error');
+      return;
+    }
     setCreatingUser(true);
     try {
       await createAdminUser({
-        name: newUserName,
+        name: newUserName.trim().toUpperCase(),
         cedula: newUserCedula,
         password: newUserPassword,
         role: newUserRole,
-        department: newUserDepartment || 'General',
+        department: newUserDepartment,
         email: newUserEmail.trim() || undefined,
         courseIds: newUserCourseIds
       });
@@ -285,7 +317,7 @@ export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelPro
       setNewUserCedula('');
       setNewUserEmail('');
       setNewUserPassword('');
-      setNewUserDepartment('');
+      setNewUserDepartment(departmentsCatalog[0]?.name ?? 'GENERAL');
       setNewUserRole('student');
       setNewUserCourseIds([]);
       onNotify('Usuario creado correctamente.', 'success');
@@ -294,6 +326,41 @@ export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelPro
       onNotify(getApiErrorMessage(err), 'error');
     } finally {
       setCreatingUser(false);
+    }
+  };
+
+  const handleCreateDepartment = async (e: FormEvent) => {
+    e.preventDefault();
+    const clean = newDepartmentName.trim().toUpperCase();
+    if (clean.length < 2) {
+      onNotify('Ingresa un nombre de área válido (mínimo 2 caracteres).', 'error');
+      return;
+    }
+    setCreatingDepartment(true);
+    try {
+      const created = await createAdminDepartment(clean);
+      setNewDepartmentName('');
+      onNotify(`Área "${created.name}" creada correctamente.`, 'success');
+      const updated = await fetchAdminDepartments();
+      setDepartmentsCatalog(updated);
+    } catch (err) {
+      onNotify(getApiErrorMessage(err), 'error');
+    } finally {
+      setCreatingDepartment(false);
+    }
+  };
+
+  const handleDeleteDepartment = async (dept: DepartmentItem) => {
+    setDeletingDeptId(dept.id);
+    try {
+      await deleteAdminDepartment(dept.id);
+      onNotify(`Área "${dept.name}" eliminada.`, 'success');
+      const updated = await fetchAdminDepartments();
+      setDepartmentsCatalog(updated);
+    } catch (err) {
+      onNotify(getApiErrorMessage(err), 'error');
+    } finally {
+      setDeletingDeptId(null);
     }
   };
 
@@ -459,14 +526,16 @@ export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelPro
 
   if (editingCourseId) {
     return (
-      <CourseEditor
-        courseId={editingCourseId}
-        onBack={() => {
-          setEditingCourseId(null);
-          void loadAll();
-        }}
-        onNotify={onNotify}
-      />
+      <div className="view-enter">
+        <CourseEditor
+          courseId={editingCourseId}
+          onBack={() => {
+            runViewTransition(() => setEditingCourseId(null));
+            void loadAll();
+          }}
+          onNotify={onNotify}
+        />
+      </div>
     );
   }
 
@@ -523,11 +592,17 @@ export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelPro
             <button
               key={item.id}
               type="button"
-              onClick={() => setTab(item.id)}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
-                active ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              onClick={() => runViewTransition(() => setTab(item.id))}
+              className={`relative z-0 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                active ? 'text-white' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="admin-tab-pill absolute inset-0 -z-10 rounded-xl bg-indigo-600 shadow-xs"
+                />
+              )}
               <Icon className="w-4 h-4" />
               <span>{item.label}</span>
               {item.badge > 0 && (
@@ -547,7 +622,7 @@ export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelPro
       {loading ? (
         <div className="h-64 rounded-3xl bg-slate-200/70 animate-pulse" />
       ) : (
-        <>
+        <div key={tab} className="view-enter">
           {tab === 'courses' &&
             (courses.length === 0 ? (
               <div className="bg-white rounded-3xl border border-slate-200 p-10 text-center">
@@ -899,18 +974,28 @@ export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelPro
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {currentUser.role === 'admin' && (
-                    <button
-                      type="button"
-                      onClick={openImportModal}
-                      className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2.5 shadow-sm cursor-pointer"
-                    >
-                      <UploadIcon className="w-4 h-4" />
-                      <span>Importar Excel</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setShowDepartmentsModal(true)}
+                        className="inline-flex items-center gap-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold px-3.5 py-2.5 shadow-2xs cursor-pointer"
+                      >
+                        <DatabaseIcon className="w-4 h-4 text-indigo-600" />
+                        <span>Gestionar áreas ({departmentsCatalog.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openImportModal}
+                        className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2.5 shadow-sm cursor-pointer"
+                      >
+                        <UploadIcon className="w-4 h-4" />
+                        <span>Importar Excel</span>
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
-                    onClick={() => setShowNewUserModal(true)}
+                    onClick={openNewUserModal}
                     className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-4 py-2.5 shadow-sm cursor-pointer"
                   >
                     <PlusIcon className="w-4 h-4" />
@@ -1003,7 +1088,7 @@ export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelPro
               </div>
             </div>
           )}
-        </>
+        </div>
       )}
 
       {/* Modal importar usuarios desde Excel (solo Admin) */}
@@ -1401,6 +1486,93 @@ export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelPro
         </div>
       )}
 
+      {/* Modal gestionar áreas (solo Admin) */}
+      {showDepartmentsModal && currentUser.role === 'admin' && (
+        <div className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-lg p-6 sm:p-7 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-bold text-slate-900">
+                  Gestionar áreas de la empresa
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Las áreas se guardan en <strong>MAYÚSCULAS</strong> y evitan duplicados. Solo
+                  estas áreas aparecerán al crear un usuario manualmente.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDepartmentsModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <XIcon className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateDepartment} className="flex gap-2">
+              <input
+                type="text"
+                required
+                minLength={2}
+                value={newDepartmentName}
+                onChange={(e) => setNewDepartmentName(e.target.value.toUpperCase())}
+                placeholder="NUEVA ÁREA (EJ. LOGÍSTICA)"
+                className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2 text-sm uppercase"
+              />
+              <button
+                type="submit"
+                disabled={creatingDepartment}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white px-4 py-2 text-xs font-semibold cursor-pointer shrink-0"
+              >
+                <PlusIcon className="w-4 h-4" />
+                <span>{creatingDepartment ? 'Guardando...' : 'Agregar'}</span>
+              </button>
+            </form>
+
+            <div className="border border-slate-200 rounded-2xl divide-y divide-slate-100 max-h-64 overflow-y-auto">
+              {departmentsCatalog.map((dept) => (
+                <div
+                  key={dept.id}
+                  className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm"
+                >
+                  <div>
+                    <p className="font-semibold text-slate-900">{dept.name}</p>
+                    <p className="text-[11px] text-slate-500">
+                      {dept.usersCount} {dept.usersCount === 1 ? 'usuario' : 'usuarios'}
+                    </p>
+                  </div>
+                  {dept.usersCount === 0 && departmentsCatalog.length > 1 ? (
+                    <button
+                      type="button"
+                      disabled={deletingDeptId === dept.id}
+                      onClick={() => handleDeleteDepartment(dept)}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer disabled:opacity-50"
+                      title="Eliminar área sin usuarios"
+                    >
+                      <TrashIcon className="w-4 h-4" />
+                    </button>
+                  ) : (
+                    <span className="text-[11px] text-slate-400 font-medium">
+                      {dept.usersCount > 0 ? 'En uso' : 'Base'}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setShowDepartmentsModal(false)}
+                className="rounded-xl bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 text-xs font-semibold cursor-pointer"
+              >
+                Listo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Modal crear usuario (Admin y Docente) */}
       {showNewUserModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
@@ -1421,15 +1593,15 @@ export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelPro
 
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Nombre completo
+                Nombre completo <span className="text-slate-400 font-normal">(en MAYÚSCULAS)</span>
               </label>
               <input
                 type="text"
                 required
                 value={newUserName}
-                onChange={(e) => setNewUserName(e.target.value)}
-                placeholder="Ej. Ana María Pérez"
-                className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                onChange={(e) => setNewUserName(e.target.value.toUpperCase())}
+                placeholder="EJ. ANA MARÍA PÉREZ"
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm uppercase"
               />
             </div>
 
@@ -1480,14 +1652,34 @@ export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelPro
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Área</label>
-                <input
-                  type="text"
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-600">Área</label>
+                  {currentUser.role === 'admin' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowDepartmentsModal(true)}
+                      className="text-[11px] font-semibold text-indigo-600 hover:underline cursor-pointer"
+                    >
+                      + Nueva área
+                    </button>
+                  )}
+                </div>
+                <select
+                  required
                   value={newUserDepartment}
                   onChange={(e) => setNewUserDepartment(e.target.value)}
-                  placeholder="Operaciones"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
-                />
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm bg-white uppercase"
+                >
+                  {departmentsCatalog.length === 0 ? (
+                    <option value="">Sin áreas creadas</option>
+                  ) : (
+                    departmentsCatalog.map((d) => (
+                      <option key={d.id} value={d.name}>
+                        {d.name}
+                      </option>
+                    ))
+                  )}
+                </select>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Rol</label>

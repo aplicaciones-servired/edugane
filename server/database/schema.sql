@@ -154,3 +154,11 @@ CREATE TABLE IF NOT EXISTS `edg_certificates` (
     ON DELETE CASCADE
     ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `edg_departments` (
+  `id` VARCHAR(80) NOT NULL,
+  `name` VARCHAR(120) NOT NULL,
+  `createdAtStr` VARCHAR(50) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_edg_departments_name` (`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -90,6 +90,12 @@ export class CertificateModel extends Model {
   declare issuedAt: string;
 }
 
+export class DepartmentModel extends Model {
+  declare id: string;
+  declare name: string;
+  declare createdAtStr: string;
+}
+
 export function initSequelizeModels(sequelize: Sequelize): void {
   UserModel.init(
     {
@@ -243,6 +249,15 @@ export function initSequelizeModels(sequelize: Sequelize): void {
       issuedAt: { type: DataTypes.STRING(50), allowNull: false }
     },
     { sequelize, tableName: 'edg_certificates', timestamps: false }
+  );
+
+  DepartmentModel.init(
+    {
+      id: { type: DataTypes.STRING(80), primaryKey: true },
+      name: { type: DataTypes.STRING(120), allowNull: false, unique: true },
+      createdAtStr: { type: DataTypes.STRING(50), allowNull: false }
+    },
+    { sequelize, tableName: 'edg_departments', timestamps: false }
   );
 
   CourseModel.hasMany(ModuleModel, { foreignKey: 'courseId', onDelete: 'CASCADE' });

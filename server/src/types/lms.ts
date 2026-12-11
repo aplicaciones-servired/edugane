@@ -104,6 +104,12 @@ export interface Certificate {
   issuedAt: string;
 }
 
+export interface Department {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
 export interface StoreData {
   users: User[];
   courses: Course[];
@@ -112,4 +118,5 @@ export interface StoreData {
   enrollments: Enrollment[];
   lessonProgress: LessonProgress[];
   certificates: Certificate[];
+  departments?: Department[];
 }

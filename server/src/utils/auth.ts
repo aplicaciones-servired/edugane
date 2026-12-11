@@ -29,6 +29,19 @@ export function normalizeCedula(value: string): string {
   return value.replace(/[\s.-]+/g, '').trim();
 }
 
+export function normalizeUpperText(value: string): string {
+  return value.trim().replace(/\s+/g, ' ').toLocaleUpperCase('es-CO');
+}
+
+export function areaDedupeKey(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toUpperCase();
+}
+
 export function hashPassword(password: string): string {
   const salt = randomBytes(16).toString('hex');
   const derived = scryptSync(password, salt, 64).toString('hex');

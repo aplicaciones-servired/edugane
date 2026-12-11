@@ -106,3 +106,84 @@
     box-shadow: none !important;
   }
 }
+
+/* ============================================================================
+   Transiciones fluidas entre pestañas y vistas (View Transitions API + CSS)
+   ============================================================================ */
+.edugane-navbar {
+  view-transition-name: edugane-navbar;
+}
+
+.edugane-main {
+  view-transition-name: edugane-main;
+}
+
+.nav-active-pill {
+  view-transition-name: nav-active-pill;
+}
+
+.admin-tab-pill {
+  view-transition-name: admin-tab-pill;
+}
+
+.guide-mode-pill {
+  view-transition-name: guide-mode-pill;
+}
+
+@keyframes edugane-fade-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes edugane-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+::view-transition-old(edugane-main) {
+  animation: 180ms cubic-bezier(0.22, 1, 0.36, 1) both edugane-fade-out;
+}
+
+::view-transition-new(edugane-main) {
+  animation: 240ms cubic-bezier(0.22, 1, 0.36, 1) both edugane-fade-in;
+}
+
+::view-transition-group(nav-active-pill),
+::view-transition-group(admin-tab-pill),
+::view-transition-group(guide-mode-pill) {
+  animation-duration: 260ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Respaldo fluido en CSS para navegadores sin View Transitions API */
+.view-enter {
+  animation: edugane-fade-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.lesson-enter {
+  animation: edugane-fade-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(edugane-main),
+  ::view-transition-new(edugane-main),
+  ::view-transition-group(nav-active-pill),
+  ::view-transition-group(admin-tab-pill),
+  ::view-transition-group(guide-mode-pill),
+  .view-enter,
+  .lesson-enter {
+    animation: none !important;
+  }
+}

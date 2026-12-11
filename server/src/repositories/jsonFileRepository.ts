@@ -6,6 +6,7 @@ import { normalizeCedula } from '../utils/auth.js';
 import type {
   Certificate,
   Course,
+  Department,
   Enrollment,
   Lesson,
   LessonProgress,
@@ -343,5 +344,27 @@ export class JsonFileRepository implements LmsRepository {
     this.data.certificates.push(certificate);
     this.persist();
     return certificate;
+  }
+
+  // Departments
+  async listDepartments(): Promise<Department[]> {
+    this.data.departments ??= [];
+    return [...this.data.departments].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async createDepartment(dept: Department): Promise<Department> {
+    this.data.departments ??= [];
+    this.data.departments.push(dept);
+    this.persist();
+    return dept;
+  }
+
+  async deleteDepartment(id: string): Promise<boolean> {
+    this.data.departments ??= [];
+    const idx = this.data.departments.findIndex((d) => d.id === id);
+    if (idx === -1) return false;
+    this.data.departments.splice(idx, 1);
+    this.persist();
+    return true;
   }
 }

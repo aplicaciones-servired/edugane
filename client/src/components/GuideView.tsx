@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { runViewTransition } from '../lib/viewTransition';
 import type { PublicUser } from '../types/lms';
 import {
   AwardIcon,
@@ -306,25 +307,37 @@ export function GuideView({ user, onGoAdmin, onGoDashboard }: GuideViewProps) {
             <div className="inline-flex rounded-2xl bg-slate-900/70 border border-white/10 p-1 gap-1 self-start">
               <button
                 type="button"
-                onClick={() => setGuideMode('manager')}
-                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                onClick={() => runViewTransition(() => setGuideMode('manager'))}
+                className={`relative z-0 inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
                   guideMode === 'manager'
-                    ? 'bg-white text-slate-900 shadow-xs'
+                    ? 'text-slate-900'
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
+                {guideMode === 'manager' && (
+                  <span
+                    aria-hidden="true"
+                    className="guide-mode-pill absolute inset-0 -z-10 rounded-xl bg-white shadow-xs"
+                  />
+                )}
                 <SettingsIcon className="w-4 h-4" />
                 <span>Guía Docentes y Admin</span>
               </button>
               <button
                 type="button"
-                onClick={() => setGuideMode('student')}
-                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                onClick={() => runViewTransition(() => setGuideMode('student'))}
+                className={`relative z-0 inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
                   guideMode === 'student'
-                    ? 'bg-white text-slate-900 shadow-xs'
+                    ? 'text-slate-900'
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
+                {guideMode === 'student' && (
+                  <span
+                    aria-hidden="true"
+                    className="guide-mode-pill absolute inset-0 -z-10 rounded-xl bg-white shadow-xs"
+                  />
+                )}
                 <BookOpenIcon className="w-4 h-4" />
                 <span>Guía para Estudiantes</span>
               </button>
@@ -620,13 +633,15 @@ export function GuideView({ user, onGoAdmin, onGoDashboard }: GuideViewProps) {
 
                   <div className="rounded-2xl bg-emerald-50/70 border border-emerald-200 p-4 space-y-1">
                     <p className="text-xs font-bold text-emerald-900">
-                      Carga masiva con Excel (exclusivo Administrador)
+                      Nombres en MAYÚSCULAS, catálogo de Áreas y Excel (Admin)
                     </p>
                     <p className="text-xs text-emerald-900/85 leading-relaxed">
-                      En <strong>Usuarios y Asignaciones → Importar Excel</strong> puedes descargar
-                      la plantilla <code>.xlsx</code>, subir la lista de usuarios y asignarles los
-                      cursos ahí mismo. Su clave automática será <strong>CV + los 3 últimos
-                      dígitos de su cédula</strong> (ej. cédula 1001060235 → <code>CV235</code>).
+                      Para mantener la base ordenada, todos los <strong>nombres y áreas</strong> se
+                      estandarizan en MAYÚSCULAS. Al crear manualmente solo podrás elegir entre las
+                      áreas creadas en <strong>Gestionar áreas</strong> (evitando duplicados). Si
+                      usas <strong>Importar Excel</strong>, su clave automática será{' '}
+                      <strong>CV + los 3 últimos dígitos de su cédula</strong> (ej. 1001060235 →{' '}
+                      <code>CV235</code>).
                     </p>
                   </div>
 

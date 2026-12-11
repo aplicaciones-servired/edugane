@@ -3,7 +3,13 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { type AuthenticatedRequest, createAuthMiddleware } from '../middleware/auth.js';
 import type { LmsRepository } from '../repositories/lmsRepository.js';
-import { hashPassword, normalizeCedula, toPublicUser } from '../utils/auth.js';
+import {
+  areaDedupeKey,
+  hashPassword,
+  normalizeCedula,
+  normalizeUpperText,
+  toPublicUser
+} from '../utils/auth.js';
 import {
   buildUsersTemplateXlsx,
   generateDefaultPasswordFromCedula,
@@ -21,8 +27,12 @@ const createUserSchema = z.object({
   email: z.string().email('Correo electrónico inválido.').optional().or(z.literal('')),
   password: z.string().min(6, 'La contraseña debe tener al menos 6 caracteres.').max(100),
   role: z.enum(['student', 'instructor', 'admin']).default('student'),
-  department: z.string().min(2).max(100).optional(),
+  department: z.string().min(2, 'Selecciona un área válida.').max(100),
   courseIds: z.array(z.string()).optional()
+});
+
+const createDepartmentSchema = z.object({
+  name: z.string().min(2, 'Ingresa el nombre del área (mínimo 2 caracteres).').max(100)
 });
 
 const assignCourseUsersSchema = z.object({
@@ -64,6 +74,61 @@ const AVATAR_COLORS = [
   'from-violet-500 to-purple-600',
   'from-rose-500 to-pink-600'
 ];
+
+interface DepartmentWithCount {
+  id: string;
+  name: string;
+  createdAt: string;
+  usersCount: number;
+}
+
+async function syncAndListDepartments(repo: LmsRepository): Promise<DepartmentWithCount[]> {
+  const [storedDepts, users] = await Promise.all([repo.listDepartments(), repo.listUsers()]);
+
+  const byKey = new Map<string, { id: string; name: string; createdAt: string }>();
+  for (const dept of storedDepts) {
+    const cleanName = normalizeUpperText(dept.name);
+    const key = areaDedupeKey(cleanName);
+    if (key && !byKey.has(key)) {
+      byKey.set(key, { id: dept.id, name: cleanName, createdAt: dept.createdAt });
+    }
+  }
+
+  for (const user of users) {
+    const upperDept = normalizeUpperText(user.department || 'GENERAL');
+    const key = areaDedupeKey(upperDept);
+    if (key && !byKey.has(key)) {
+      const created = await repo.createDepartment({
+        id: `dep-${randomUUID().slice(0, 8)}`,
+        name: upperDept,
+        createdAt: new Date().toISOString()
+      });
+      byKey.set(key, created);
+    }
+  }
+
+  if (byKey.size === 0) {
+    const fallback = await repo.createDepartment({
+      id: `dep-${randomUUID().slice(0, 8)}`,
+      name: 'GENERAL',
+      createdAt: new Date().toISOString()
+    });
+    byKey.set(areaDedupeKey('GENERAL'), fallback);
+  }
+
+  const counts = new Map<string, number>();
+  for (const user of users) {
+    const key = areaDedupeKey(user.department || 'GENERAL');
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
+  return Array.from(byKey.entries())
+    .map(([key, dept]) => ({
+      ...dept,
+      usersCount: counts.get(key) ?? 0
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+}
 
 export function createDashboardRouter(repo: LmsRepository, storageLabel: string): Router {
   const router = Router();
@@ -310,6 +375,77 @@ export function createDashboardRouter(repo: LmsRepository, storageLabel: string)
     }
   );
 
+  router.get('/admin/departments', requireRole('instructor', 'admin'), async (_req, res, next) => {
+    try {
+      const departments = await syncAndListDepartments(repo);
+      res.json({ departments });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/admin/departments', requireRole('admin'), async (req, res, next) => {
+    try {
+      const parsed = createDepartmentSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message || 'Nombre de área inválido.',
+          issues: parsed.error.issues
+        });
+        return;
+      }
+
+      const upperName = normalizeUpperText(parsed.data.name);
+      const dedupeKey = areaDedupeKey(upperName);
+      if (upperName.length < 2) {
+        res.status(400).json({ error: 'El nombre del área debe tener al menos 2 caracteres.' });
+        return;
+      }
+
+      const existing = await syncAndListDepartments(repo);
+      if (existing.some((d) => areaDedupeKey(d.name) === dedupeKey)) {
+        res.status(409).json({ error: `El área "${upperName}" ya existe.` });
+        return;
+      }
+
+      const created = await repo.createDepartment({
+        id: `dep-${randomUUID().slice(0, 8)}`,
+        name: upperName,
+        createdAt: new Date().toISOString()
+      });
+
+      res.status(201).json({ department: { ...created, usersCount: 0 } });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.delete('/admin/departments/:id', requireRole('admin'), async (req, res, next) => {
+    try {
+      const departments = await syncAndListDepartments(repo);
+      const target = departments.find((d) => d.id === req.params.id);
+      if (!target) {
+        res.status(404).json({ error: 'Área no encontrada.' });
+        return;
+      }
+      if (target.usersCount > 0) {
+        res.status(409).json({
+          error: `No puedes eliminar "${target.name}" porque tiene ${target.usersCount} usuario(s) asignado(s).`
+        });
+        return;
+      }
+      if (departments.length <= 1) {
+        res.status(409).json({ error: 'Debe existir al menos un área disponible.' });
+        return;
+      }
+
+      await repo.deleteDepartment(target.id);
+      res.json({ deleted: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get('/admin/users', requireRole('instructor', 'admin'), async (_req, res, next) => {
     try {
       const [users, enrollments, certificates] = await Promise.all([
@@ -407,6 +543,8 @@ export function createDashboardRouter(repo: LmsRepository, storageLabel: string)
         }
 
         const existingUsers = await repo.listUsers();
+        const departments = await syncAndListDepartments(repo);
+        const deptNameByKey = new Map(departments.map((d) => [areaDedupeKey(d.name), d.name]));
         const existingByCedula = new Map(existingUsers.map((u) => [u.cedula, u]));
         const existingByEmail = new Map(
           existingUsers.filter((u) => u.email).map((u) => [u.email!.toLowerCase(), u])
@@ -416,11 +554,15 @@ export function createDashboardRouter(repo: LmsRepository, storageLabel: string)
         const seenEmails = new Set<string>();
 
         const previewRows = parsedRows.map((row) => {
+          const upperName = normalizeUpperText(row.name);
+          const upperDept = normalizeUpperText(row.department || 'GENERAL');
+          const canonicalDept = deptNameByKey.get(areaDedupeKey(upperDept)) ?? upperDept;
+
           let status: 'new' | 'existing' | 'invalid' = 'new';
           let reason: string | null = null;
           let existingUserId: string | null = null;
 
-          if (row.name.trim().length < 2) {
+          if (upperName.length < 2) {
             status = 'invalid';
             reason = 'Nombre inválido o vacío.';
           } else if (row.cedula.length < 4) {
@@ -455,6 +597,8 @@ export function createDashboardRouter(repo: LmsRepository, storageLabel: string)
 
           return {
             ...row,
+            name: upperName,
+            department: canonicalDept,
             status,
             reason,
             existingUserId
@@ -499,6 +643,8 @@ export function createDashboardRouter(repo: LmsRepository, storageLabel: string)
         }
 
         const existingUsers = await repo.listUsers();
+        const departments = await syncAndListDepartments(repo);
+        const deptNameByKey = new Map(departments.map((d) => [areaDedupeKey(d.name), d.name]));
         const existingByCedula = new Map(existingUsers.map((u) => [u.cedula, u]));
         const existingByEmail = new Map(
           existingUsers.filter((u) => u.email).map((u) => [u.email!.toLowerCase(), u])
@@ -520,10 +666,21 @@ export function createDashboardRouter(repo: LmsRepository, storageLabel: string)
         const skippedRows: Array<{ cedula: string; name: string; reason: string }> = [];
 
         for (const item of parsed.data.users) {
-          const cleanName = item.name.trim();
+          const cleanName = normalizeUpperText(item.name);
           const cleanCedula = normalizeCedula(item.cedula);
           const cleanEmail = item.email?.trim().toLowerCase() || null;
-          const cleanDepartment = item.department?.trim() || 'General';
+          const rawUpperDept = normalizeUpperText(item.department || 'GENERAL');
+          const deptKey = areaDedupeKey(rawUpperDept);
+          let cleanDepartment = deptNameByKey.get(deptKey);
+          if (!cleanDepartment) {
+            const createdDept = await repo.createDepartment({
+              id: `dep-${randomUUID().slice(0, 8)}`,
+              name: rawUpperDept,
+              createdAt: new Date().toISOString()
+            });
+            cleanDepartment = createdDept.name;
+            deptNameByKey.set(deptKey, cleanDepartment);
+          }
 
           if (cleanName.length < 2 || cleanCedula.length < 4) {
             skippedRows.push({
@@ -702,15 +859,26 @@ export function createDashboardRouter(repo: LmsRepository, storageLabel: string)
           }
         }
 
+        const departments = await syncAndListDepartments(repo);
+        const matchedDepartment = departments.find(
+          (d) => areaDedupeKey(d.name) === areaDedupeKey(parsed.data.department)
+        );
+        if (!matchedDepartment) {
+          res.status(400).json({
+            error: 'Selecciona un área válida de la lista de áreas creadas.'
+          });
+          return;
+        }
+
         const color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
         const created = await repo.createUser({
           id: `usr-${randomUUID().slice(0, 8)}`,
-          name: parsed.data.name.trim(),
+          name: normalizeUpperText(parsed.data.name),
           cedula: normalizedCedula,
           email: normalizedEmail,
           passwordHash: hashPassword(parsed.data.password),
           role: parsed.data.role,
-          department: parsed.data.department?.trim() || 'General',
+          department: matchedDepartment.name,
           avatarColor: color,
           createdAt: new Date().toISOString()
         });

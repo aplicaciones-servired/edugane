@@ -1,6 +1,7 @@
 import type {
   Certificate,
   Course,
+  Department,
   Enrollment,
   Lesson,
   LessonProgress,
@@ -19,6 +20,11 @@ export interface LmsRepository {
   createUser(user: User): Promise<User>;
   updateUserRole(id: string, role: UserRole): Promise<User | null>;
   deleteUser(id: string): Promise<boolean>;
+
+  // Departments
+  listDepartments(): Promise<Department[]>;
+  createDepartment(dept: Department): Promise<Department>;
+  deleteDepartment(id: string): Promise<boolean>;
 
   // Courses
   listCourses(): Promise<Course[]>;

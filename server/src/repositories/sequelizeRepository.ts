@@ -2,6 +2,7 @@ import { Op } from 'sequelize';
 import type {
   Certificate,
   Course,
+  Department,
   Enrollment,
   Lesson,
   LessonProgress,
@@ -15,6 +16,7 @@ import { normalizeCedula } from '../utils/auth.js';
 import {
   CertificateModel,
   CourseModel,
+  DepartmentModel,
   EnrollmentModel,
   LessonModel,
   LessonProgressModel,
@@ -479,5 +481,29 @@ export class SequelizeRepository implements LmsRepository {
   async createCertificate(certificate: Certificate): Promise<Certificate> {
     const row = await CertificateModel.create({ ...certificate });
     return mapCertificate(row);
+  }
+
+  // Departments
+  async listDepartments(): Promise<Department[]> {
+    const rows = await DepartmentModel.findAll({ order: [['name', 'ASC']] });
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      createdAt: row.createdAtStr
+    }));
+  }
+
+  async createDepartment(dept: Department): Promise<Department> {
+    await DepartmentModel.create({
+      id: dept.id,
+      name: dept.name,
+      createdAtStr: dept.createdAt
+    });
+    return dept;
+  }
+
+  async deleteDepartment(id: string): Promise<boolean> {
+    const count = await DepartmentModel.destroy({ where: { id } });
+    return count > 0;
   }
 }
