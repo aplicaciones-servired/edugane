@@ -152,6 +152,84 @@ export async function deleteAdminUser(userId: string): Promise<void> {
   await apiClient.delete(`/admin/users/${userId}`);
 }
 
+export interface BulkImportPreviewRow {
+  rowNumber: number;
+  name: string;
+  cedula: string;
+  department: string;
+  email: string;
+  role: UserRole;
+  generatedPassword: string;
+  status: 'new' | 'existing' | 'invalid';
+  reason: string | null;
+  existingUserId: string | null;
+}
+
+export interface BulkImportPreviewResponse {
+  fileName: string;
+  totalRows: number;
+  validCount: number;
+  existingCount: number;
+  invalidCount: number;
+  rows: BulkImportPreviewRow[];
+}
+
+export interface BulkImportExecuteResponse {
+  createdCount: number;
+  existingAssignedCount: number;
+  skippedCount: number;
+  coursesAssignedCount: number;
+  createdUsers: Array<{
+    id: string;
+    name: string;
+    cedula: string;
+    department: string;
+    role: UserRole;
+    initialPassword: string;
+  }>;
+  skippedRows: Array<{
+    cedula: string;
+    name: string;
+    reason: string;
+  }>;
+}
+
+export function getUsersImportTemplateUrl(): string {
+  return `${API_BASE_URL}/admin/users/import/template`;
+}
+
+export async function previewUsersExcelImport(file: File): Promise<BulkImportPreviewResponse> {
+  const { data } = await apiClient.post<BulkImportPreviewResponse>(
+    '/admin/users/import/preview',
+    file,
+    {
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-File-Name': encodeURIComponent(file.name)
+      },
+      timeout: 30000
+    }
+  );
+  return data;
+}
+
+export async function executeUsersExcelImport(payload: {
+  users: Array<{
+    name: string;
+    cedula: string;
+    department?: string;
+    email?: string;
+    role: UserRole;
+  }>;
+  courseIds: string[];
+  assignToExisting?: boolean;
+}): Promise<BulkImportExecuteResponse> {
+  const { data } = await apiClient.post<BulkImportExecuteResponse>('/admin/users/import', payload, {
+    timeout: 60000
+  });
+  return data;
+}
+
 export async function fetchCourseAssignments(courseId: string): Promise<string[]> {
   const { data } = await apiClient.get<{ courseId: string; assignedUserIds: string[] }>(
     `/admin/courses/${courseId}/assignments`

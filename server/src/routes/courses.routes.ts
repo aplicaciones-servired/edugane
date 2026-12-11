@@ -270,8 +270,8 @@ export function createCoursesRouter(repo: LmsRepository): Router {
                       id: q.id,
                       prompt: q.prompt,
                       options: q.options,
-                      correctIndex: prog?.completed ? q.correctIndex : -1,
-                      explanation: prog?.completed ? q.explanation : ''
+                      correctIndex: -1,
+                      explanation: ''
                     }))
               };
             }
@@ -496,10 +496,11 @@ export function createCoursesRouter(repo: LmsRepository): Router {
         const remainingAttempts = Math.max(0, totalAllowedAttempts - nextAttemptsUsed);
         const isCompletedNow = passed || Boolean(existingProg?.completed);
         const needsAuthorization = !isCompletedNow && remainingAttempts === 0;
-        const revealSolutions = isCompletedNow || remainingAttempts === 0;
-        const feedback = rawFeedback.map((item) =>
-          revealSolutions ? item : { ...item, correctIndex: -1, explanation: '' }
-        );
+        const feedback = rawFeedback.map((item) => ({
+          ...item,
+          correctIndex: -1,
+          explanation: ''
+        }));
         const now = new Date().toISOString();
 
         await repo.upsertLessonProgress({

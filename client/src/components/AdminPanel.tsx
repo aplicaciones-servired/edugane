@@ -1,20 +1,25 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   authorizeQuizAttempt,
   createAdminUser,
   createCourse,
   deleteAdminUser,
   deleteCourse,
+  executeUsersExcelImport,
   fetchAdminOverview,
   fetchAdminUsers,
   fetchCourseAssignments,
   fetchCourses,
   fetchUserAssignments,
   getApiErrorMessage,
+  getUsersImportTemplateUrl,
+  previewUsersExcelImport,
   saveCourseAssignments,
   saveUserAssignments,
   updateCourse,
-  updateUserRole
+  updateUserRole,
+  type BulkImportExecuteResponse,
+  type BulkImportPreviewResponse
 } from '../lib/api';
 import type {
   AdminOverviewResponse,
@@ -31,11 +36,13 @@ import {
   BookOpenIcon,
   CheckCircleIcon,
   DatabaseIcon,
+  DownloadIcon,
   EditIcon,
   HelpCircleIcon,
   PlusIcon,
   SearchIcon,
   TrashIcon,
+  UploadIcon,
   UsersIcon,
   XIcon
 } from './Icons';
@@ -102,6 +109,16 @@ export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelPro
   const [loadingAssignUser, setLoadingAssignUser] = useState(false);
   const [savingAssignUser, setSavingAssignUser] = useState(false);
 
+  // Modal importar usuarios desde Excel (solo Admin)
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importPreview, setImportPreview] = useState<BulkImportPreviewResponse | null>(null);
+  const [importCourseIds, setImportCourseIds] = useState<string[]>([]);
+  const [importCourseSearch, setImportCourseSearch] = useState('');
+  const [assignToExistingUsers, setAssignToExistingUsers] = useState(true);
+  const [loadingImportPreview, setLoadingImportPreview] = useState(false);
+  const [executingImport, setExecutingImport] = useState(false);
+  const [importResult, setImportResult] = useState<BulkImportExecuteResponse | null>(null);
+
   const loadAll = async () => {
     setLoading(true);
     try {
@@ -147,6 +164,14 @@ export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelPro
       return `${c.title} ${c.category} ${c.level}`.toLowerCase().includes(q);
     });
   }, [courses, assignCourseSearch]);
+
+  const filteredImportCourses = useMemo(() => {
+    const q = importCourseSearch.trim().toLowerCase();
+    return courses.filter((c) => {
+      if (!q) return true;
+      return `${c.title} ${c.category} ${c.level}`.toLowerCase().includes(q);
+    });
+  }, [courses, importCourseSearch]);
 
   const filteredQuizResults = useMemo(() => {
     const list = overview?.quizResults ?? [];
@@ -342,6 +367,94 @@ export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelPro
     } finally {
       setSavingAssignUser(false);
     }
+  };
+
+  const openImportModal = () => {
+    setShowImportModal(true);
+    setImportPreview(null);
+    setImportCourseIds([]);
+    setImportCourseSearch('');
+    setAssignToExistingUsers(true);
+    setImportResult(null);
+  };
+
+  const handleImportFileSelected = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setLoadingImportPreview(true);
+    setImportResult(null);
+    try {
+      const preview = await previewUsersExcelImport(file);
+      setImportPreview(preview);
+      onNotify(
+        `Archivo leído: ${preview.validCount} usuarios nuevos detectados.`,
+        'success'
+      );
+    } catch (err) {
+      setImportPreview(null);
+      onNotify(getApiErrorMessage(err), 'error');
+    } finally {
+      setLoadingImportPreview(false);
+    }
+  };
+
+  const handleExecuteImport = async () => {
+    if (!importPreview) return;
+    const rowsToSend = importPreview.rows.filter(
+      (r) => r.status === 'new' || (assignToExistingUsers && r.status === 'existing')
+    );
+    if (rowsToSend.length === 0) {
+      onNotify('No hay filas válidas para importar o asignar.', 'error');
+      return;
+    }
+
+    setExecutingImport(true);
+    try {
+      const result = await executeUsersExcelImport({
+        users: rowsToSend.map((r) => ({
+          name: r.name,
+          cedula: r.cedula,
+          department: r.department,
+          email: r.email || undefined,
+          role: r.role
+        })),
+        courseIds: importCourseIds,
+        assignToExisting: assignToExistingUsers
+      });
+      setImportResult(result);
+      onNotify(
+        `Importación lista: ${result.createdCount} creados y ${result.coursesAssignedCount} asignaciones de curso.`,
+        'success'
+      );
+      await loadAll();
+    } catch (err) {
+      onNotify(getApiErrorMessage(err), 'error');
+    } finally {
+      setExecutingImport(false);
+    }
+  };
+
+  const handleDownloadImportSummaryCsv = () => {
+    if (!importResult) return;
+    const escapeCsv = (val: string) => `"${val.replace(/"/g, '""')}"`;
+    const lines = [
+      ['Nombre', 'Cedula', 'Area', 'Rol', 'Contrasena inicial'].join(','),
+      ...importResult.createdUsers.map((u) =>
+        [u.name, u.cedula, u.department, u.role, u.initialPassword].map(escapeCsv).join(',')
+      )
+    ];
+    const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], {
+      type: 'text/csv;charset=utf-8;'
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'resumen_usuarios_creados_edugane.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
   if (editingCourseId) {
@@ -784,14 +897,26 @@ export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelPro
                     Crea usuarios y asígnales fácilmente sus cursos habilitados.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowNewUserModal(true)}
-                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-4 py-2.5 shadow-sm cursor-pointer"
-                >
-                  <PlusIcon className="w-4 h-4" />
-                  <span>Crear usuario</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {currentUser.role === 'admin' && (
+                    <button
+                      type="button"
+                      onClick={openImportModal}
+                      className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2.5 shadow-sm cursor-pointer"
+                    >
+                      <UploadIcon className="w-4 h-4" />
+                      <span>Importar Excel</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowNewUserModal(true)}
+                    className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold px-4 py-2.5 shadow-sm cursor-pointer"
+                  >
+                    <PlusIcon className="w-4 h-4" />
+                    <span>Crear usuario</span>
+                  </button>
+                </div>
               </div>
 
               <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
@@ -879,6 +1004,401 @@ export function AdminPanel({ currentUser, onNotify, onOpenGuide }: AdminPanelPro
             </div>
           )}
         </>
+      )}
+
+      {/* Modal importar usuarios desde Excel (solo Admin) */}
+      {showImportModal && currentUser.role === 'admin' && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl w-full max-w-4xl p-6 sm:p-7 shadow-2xl space-y-5 my-6 max-h-[92vh] flex flex-col">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-bold text-slate-900">
+                  Importar usuarios desde Excel y asignar cursos
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Cada usuario nuevo recibirá contraseña automática{' '}
+                  <strong className="text-slate-700">CV + los 3 últimos dígitos de su cédula</strong>{' '}
+                  (ej. cédula 1001060235 → clave <code className="bg-slate-100 px-1.5 py-0.5 rounded font-bold text-indigo-700">CV235</code>).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <XIcon className="w-5 h-5" />
+              </button>
+            </div>
+
+            {!importResult ? (
+              <div className="flex-1 overflow-y-auto space-y-5 pr-1">
+                {/* Paso 1: Descargar plantilla y subir Excel */}
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <p className="text-sm font-bold text-slate-900">
+                      1. Sube tu archivo Excel (.xlsx o .csv)
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      Columnas requeridas: <strong>Nombre completo</strong> y <strong>Cédula</strong>.
+                      Opcionales: <em>Área</em>, <em>Correo</em> y <em>Rol</em> (Estudiante o Docente).
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    <a
+                      href={getUsersImportTemplateUrl()}
+                      download="plantilla_usuarios_edugane.xlsx"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold px-3.5 py-2.5 cursor-pointer"
+                    >
+                      <DownloadIcon className="w-4 h-4 text-indigo-600" />
+                      <span>Descargar plantilla (.xlsx)</span>
+                    </a>
+
+                    <label className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2.5 shadow-sm cursor-pointer">
+                      <UploadIcon className="w-4 h-4" />
+                      <span>
+                        {loadingImportPreview
+                          ? 'Leyendo archivo...'
+                          : importPreview
+                            ? 'Cambiar archivo'
+                            : 'Seleccionar Excel'}
+                      </span>
+                      <input
+                        type="file"
+                        accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+                        onChange={handleImportFileSelected}
+                        disabled={loadingImportPreview || executingImport}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {/* Paso 2: Vista previa de usuarios + Selección de cursos */}
+                {importPreview && (
+                  <>
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-sm font-bold text-slate-900">
+                          2. Vista previa de usuarios ({importPreview.fileName})
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                          <span className="rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 px-2.5 py-1">
+                            Nuevos: {importPreview.validCount}
+                          </span>
+                          <span className="rounded-lg bg-amber-50 border border-amber-200 text-amber-800 px-2.5 py-1">
+                            Ya existen: {importPreview.existingCount}
+                          </span>
+                          {importPreview.invalidCount > 0 && (
+                            <span className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 px-2.5 py-1">
+                              Con error: {importPreview.invalidCount}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="border border-slate-200 rounded-2xl overflow-x-auto max-h-56 overflow-y-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase sticky top-0">
+                            <tr>
+                              <th className="px-3.5 py-2.5 font-semibold">Fila</th>
+                              <th className="px-3.5 py-2.5 font-semibold">Nombre</th>
+                              <th className="px-3.5 py-2.5 font-semibold">Cédula</th>
+                              <th className="px-3.5 py-2.5 font-semibold">Área</th>
+                              <th className="px-3.5 py-2.5 font-semibold">Rol</th>
+                              <th className="px-3.5 py-2.5 font-semibold">Contraseña</th>
+                              <th className="px-3.5 py-2.5 font-semibold">Estado</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {importPreview.rows.map((row) => (
+                              <tr key={`${row.rowNumber}-${row.cedula}`} className="hover:bg-slate-50/70">
+                                <td className="px-3.5 py-2 text-slate-400 font-medium">
+                                  #{row.rowNumber}
+                                </td>
+                                <td className="px-3.5 py-2 font-semibold text-slate-900">
+                                  {row.name || '—'}
+                                  {row.email ? (
+                                    <span className="block text-[11px] text-slate-400 font-normal">
+                                      {row.email}
+                                    </span>
+                                  ) : null}
+                                </td>
+                                <td className="px-3.5 py-2 text-slate-700 font-mono">
+                                  {row.cedula || '—'}
+                                </td>
+                                <td className="px-3.5 py-2 text-slate-600">{row.department}</td>
+                                <td className="px-3.5 py-2 text-slate-600">
+                                  {row.role === 'admin'
+                                    ? 'Admin'
+                                    : row.role === 'instructor'
+                                      ? 'Docente'
+                                      : 'Estudiante'}
+                                </td>
+                                <td className="px-3.5 py-2">
+                                  {row.status === 'new' ? (
+                                    <code className="rounded bg-indigo-50 text-indigo-700 px-2 py-0.5 font-bold">
+                                      {row.generatedPassword}
+                                    </code>
+                                  ) : (
+                                    <span className="text-slate-400">—</span>
+                                  )}
+                                </td>
+                                <td className="px-3.5 py-2">
+                                  {row.status === 'new' && (
+                                    <span className="inline-flex rounded-md bg-emerald-50 text-emerald-700 px-2 py-0.5 font-semibold">
+                                      Se creará
+                                    </span>
+                                  )}
+                                  {row.status === 'existing' && (
+                                    <span
+                                      title={row.reason ?? undefined}
+                                      className="inline-flex rounded-md bg-amber-50 text-amber-800 px-2 py-0.5 font-semibold"
+                                    >
+                                      Ya existe
+                                    </span>
+                                  )}
+                                  {row.status === 'invalid' && (
+                                    <span className="inline-flex rounded-md bg-rose-50 text-rose-700 px-2 py-0.5 font-semibold">
+                                      {row.reason || 'Inválido'}
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    {/* Paso 3: Asignación de cursos en bloque */}
+                    <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-bold text-slate-900">
+                            3. ¿Qué cursos deseas asignar a todos estos usuarios?
+                          </p>
+                          <p className="text-xs text-slate-600">
+                            Marca los cursos que quedarán habilitados apenas termines la carga (
+                            {importCourseIds.length} seleccionados).
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2 text-xs font-semibold">
+                          <button
+                            type="button"
+                            onClick={() => setImportCourseIds(courses.map((c) => c.id))}
+                            className="rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-indigo-700 hover:bg-indigo-50 cursor-pointer"
+                          >
+                            Seleccionar todos
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setImportCourseIds([])}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                          >
+                            Limpiar
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="relative">
+                        <SearchIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={importCourseSearch}
+                          onChange={(e) => setImportCourseSearch(e.target.value)}
+                          placeholder="Buscar curso por título o categoría..."
+                          className="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-2 text-xs"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto pr-1">
+                        {filteredImportCourses.length === 0 ? (
+                          <p className="text-xs text-slate-500 col-span-2 py-2 text-center">
+                            No hay cursos que coincidan con la búsqueda.
+                          </p>
+                        ) : (
+                          filteredImportCourses.map((course) => {
+                            const checked = importCourseIds.includes(course.id);
+                            return (
+                              <label
+                                key={course.id}
+                                className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs cursor-pointer transition ${
+                                  checked
+                                    ? 'bg-indigo-50 border-indigo-300 text-indigo-950'
+                                    : 'bg-white border-slate-200 text-slate-700 hover:border-indigo-200'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) =>
+                                      setImportCourseIds((prev) =>
+                                        e.target.checked
+                                          ? [...prev, course.id]
+                                          : prev.filter((id) => id !== course.id)
+                                      )
+                                    }
+                                    className="rounded text-indigo-600"
+                                  />
+                                  <div className="min-w-0">
+                                    <p className="font-semibold truncate">{course.title}</p>
+                                    <p className="text-[11px] text-slate-500 truncate">
+                                      {course.category} · {course.level}
+                                    </p>
+                                  </div>
+                                </div>
+                                {!course.published && (
+                                  <span className="text-[10px] font-semibold bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full shrink-0">
+                                    Borrador
+                                  </span>
+                                )}
+                              </label>
+                            );
+                          })
+                        )}
+                      </div>
+
+                      {importPreview.existingCount > 0 && (
+                        <label className="flex items-center gap-2 text-xs text-slate-700 pt-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={assignToExistingUsers}
+                            onChange={(e) => setAssignToExistingUsers(e.target.checked)}
+                            className="rounded text-indigo-600"
+                          />
+                          <span>
+                            Asignar también los cursos seleccionados a los{' '}
+                            <strong>{importPreview.existingCount}</strong> usuarios del Excel que ya
+                            existen en EduGane (sin cambiar su contraseña).
+                          </span>
+                        </label>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              /* Resultado final de la importación */
+              <div className="flex-1 overflow-y-auto space-y-4 pr-1">
+                <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <CheckCircleIcon className="w-6 h-6 text-emerald-600 shrink-0" />
+                    <div>
+                      <p className="text-sm font-bold text-emerald-950">
+                        Importación completada correctamente
+                      </p>
+                      <p className="text-xs text-emerald-800">
+                        Usuarios creados: <strong>{importResult.createdCount}</strong> · Existentes
+                        actualizados: <strong>{importResult.existingAssignedCount}</strong> ·
+                        Asignaciones de cursos: <strong>{importResult.coursesAssignedCount}</strong>
+                      </p>
+                    </div>
+                  </div>
+                  {importResult.createdUsers.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleDownloadImportSummaryCsv}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-800 text-xs font-semibold px-3.5 py-2 cursor-pointer"
+                    >
+                      <DownloadIcon className="w-4 h-4" />
+                      <span>Descargar contraseñas (.csv)</span>
+                    </button>
+                  )}
+                </div>
+
+                {importResult.createdUsers.length > 0 && (
+                  <div className="border border-slate-200 rounded-2xl overflow-x-auto max-h-60 overflow-y-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+                        <tr>
+                          <th className="px-4 py-2.5 font-semibold">Nombre</th>
+                          <th className="px-4 py-2.5 font-semibold">Cédula</th>
+                          <th className="px-4 py-2.5 font-semibold">Área</th>
+                          <th className="px-4 py-2.5 font-semibold">Contraseña inicial</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {importResult.createdUsers.map((u) => (
+                          <tr key={u.id}>
+                            <td className="px-4 py-2 font-semibold text-slate-900">{u.name}</td>
+                            <td className="px-4 py-2 font-mono text-slate-700">{u.cedula}</td>
+                            <td className="px-4 py-2 text-slate-600">{u.department}</td>
+                            <td className="px-4 py-2">
+                              <code className="rounded bg-indigo-50 text-indigo-700 px-2 py-0.5 font-bold">
+                                {u.initialPassword}
+                              </code>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {importResult.skippedRows.length > 0 && (
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-3.5 space-y-1.5">
+                    <p className="text-xs font-bold text-amber-900">
+                      Filas omitidas ({importResult.skippedRows.length})
+                    </p>
+                    <ul className="text-xs text-amber-800 space-y-1 max-h-28 overflow-y-auto">
+                      {importResult.skippedRows.map((s, idx) => (
+                        <li key={`${s.cedula}-${idx}`}>
+                          <strong>{s.name}</strong> ({s.cedula}): {s.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              {importResult ? (
+                <button
+                  type="button"
+                  onClick={() => setShowImportModal(false)}
+                  className="rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2.5 text-xs font-semibold cursor-pointer"
+                >
+                  Cerrar y ver usuarios
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowImportModal(false)}
+                    className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-600 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      !importPreview ||
+                      executingImport ||
+                      (importPreview.validCount === 0 &&
+                        (!assignToExistingUsers ||
+                          importPreview.existingCount === 0 ||
+                          importCourseIds.length === 0))
+                    }
+                    onClick={handleExecuteImport}
+                    className="rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-5 py-2.5 text-xs font-semibold cursor-pointer"
+                  >
+                    {executingImport
+                      ? 'Importando usuarios...'
+                      : `Importar ${importPreview?.validCount ?? 0} nuevos${
+                          importCourseIds.length > 0
+                            ? ` y asignar ${importCourseIds.length} curso(s)`
+                            : ''
+                        }`}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Modal crear usuario (Admin y Docente) */}

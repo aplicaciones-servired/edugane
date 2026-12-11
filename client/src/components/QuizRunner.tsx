@@ -203,10 +203,7 @@ export function QuizRunner({ courseId, lesson, onSubmitted, onNotify }: QuizRunn
                     'border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/40 text-slate-700';
 
                   if (fb) {
-                    if (fb.correctIndex >= 0 && optIndex === fb.correctIndex) {
-                      optionStyle =
-                        'border-emerald-400 bg-emerald-50 text-emerald-900 font-semibold';
-                    } else if (selected && fb.isCorrect) {
+                    if (selected && fb.isCorrect) {
                       optionStyle =
                         'border-emerald-400 bg-emerald-50 text-emerald-900 font-semibold';
                     } else if (selected && !fb.isCorrect) {
@@ -244,16 +241,6 @@ export function QuizRunner({ courseId, lesson, onSubmitted, onNotify }: QuizRunn
                   );
                 })}
               </div>
-
-              {fb && fb.explanation && (
-                <p
-                  className={`text-xs rounded-xl px-3.5 py-2.5 ${
-                    fb.isCorrect ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-700'
-                  }`}
-                >
-                  <strong>Explicación:</strong> {fb.explanation}
-                </p>
-              )}
             </div>
           );
         })}

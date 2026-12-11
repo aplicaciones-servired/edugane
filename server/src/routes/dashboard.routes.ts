@@ -4,6 +4,12 @@ import { z } from 'zod';
 import { type AuthenticatedRequest, createAuthMiddleware } from '../middleware/auth.js';
 import type { LmsRepository } from '../repositories/lmsRepository.js';
 import { hashPassword, normalizeCedula, toPublicUser } from '../utils/auth.js';
+import {
+  buildUsersTemplateXlsx,
+  generateDefaultPasswordFromCedula,
+  MAX_EXCEL_BYTES,
+  parseUsersSpreadsheet
+} from '../utils/excelParser.js';
 
 const updateRoleSchema = z.object({
   role: z.enum(['student', 'instructor', 'admin'])
@@ -32,6 +38,23 @@ const authorizeQuizAttemptSchema = z.object({
   courseId: z.string().min(1),
   lessonId: z.string().min(1),
   extraAttempts: z.coerce.number().int().min(1).max(10).default(1)
+});
+
+const bulkImportUsersSchema = z.object({
+  users: z
+    .array(
+      z.object({
+        name: z.string().max(120),
+        cedula: z.string().max(40),
+        department: z.string().max(100).optional(),
+        email: z.string().max(160).optional(),
+        role: z.enum(['student', 'instructor', 'admin']).default('student')
+      })
+    )
+    .min(1, 'Debes incluir al menos un usuario para importar.')
+    .max(2000),
+  courseIds: z.array(z.string()).default([]),
+  assignToExisting: z.boolean().default(true)
 });
 
 const AVATAR_COLORS = [
@@ -320,6 +343,322 @@ export function createDashboardRouter(repo: LmsRepository, storageLabel: string)
       next(error);
     }
   });
+
+  // Importación masiva de usuarios desde Excel (solo Admin)
+  router.get('/admin/users/import/template', requireRole('admin'), (_req, res) => {
+    const buffer = buildUsersTemplateXlsx();
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="plantilla_usuarios_edugane.xlsx"'
+    );
+    res.setHeader('Content-Length', String(buffer.length));
+    res.send(buffer);
+  });
+
+  router.post(
+    '/admin/users/import/preview',
+    requireRole('admin'),
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const rawHeaderName =
+          typeof req.headers['x-file-name'] === 'string'
+            ? req.headers['x-file-name']
+            : 'usuarios.xlsx';
+
+        let fileName = 'usuarios.xlsx';
+        try {
+          fileName = decodeURIComponent(rawHeaderName).trim() || 'usuarios.xlsx';
+        } catch {
+          fileName = rawHeaderName.trim() || 'usuarios.xlsx';
+        }
+
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        for await (const chunk of req) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.byteLength;
+          if (totalBytes > MAX_EXCEL_BYTES) {
+            res.status(413).json({
+              error: 'El archivo Excel supera el tamaño máximo permitido (5 MB).'
+            });
+            return;
+          }
+          chunks.push(buf);
+        }
+
+        if (totalBytes === 0) {
+          res.status(400).json({ error: 'No se recibió ningún archivo Excel o CSV.' });
+          return;
+        }
+
+        const buffer = Buffer.concat(chunks, totalBytes);
+        let parsedRows;
+        try {
+          parsedRows = parseUsersSpreadsheet(buffer, fileName);
+        } catch (err) {
+          res.status(400).json({
+            error: err instanceof Error ? err.message : 'No se pudo leer el archivo Excel.'
+          });
+          return;
+        }
+
+        const existingUsers = await repo.listUsers();
+        const existingByCedula = new Map(existingUsers.map((u) => [u.cedula, u]));
+        const existingByEmail = new Map(
+          existingUsers.filter((u) => u.email).map((u) => [u.email!.toLowerCase(), u])
+        );
+
+        const seenCedulas = new Set<string>();
+        const seenEmails = new Set<string>();
+
+        const previewRows = parsedRows.map((row) => {
+          let status: 'new' | 'existing' | 'invalid' = 'new';
+          let reason: string | null = null;
+          let existingUserId: string | null = null;
+
+          if (row.name.trim().length < 2) {
+            status = 'invalid';
+            reason = 'Nombre inválido o vacío.';
+          } else if (row.cedula.length < 4) {
+            status = 'invalid';
+            reason = 'La cédula debe tener al menos 4 caracteres.';
+          } else if (!/^\d{3,}$/.test(row.cedula.replace(/\D/g, ''))) {
+            status = 'invalid';
+            reason = 'La cédula debe tener al menos 3 dígitos para generar la clave CV.';
+          } else if (seenCedulas.has(row.cedula)) {
+            status = 'invalid';
+            reason = 'Cédula duplicada dentro del archivo.';
+          } else if (row.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.email)) {
+            status = 'invalid';
+            reason = 'Formato de correo inválido.';
+          } else if (row.email && seenEmails.has(row.email)) {
+            status = 'invalid';
+            reason = 'Correo duplicado dentro del archivo.';
+          } else {
+            const existingCed = existingByCedula.get(row.cedula);
+            if (existingCed) {
+              status = 'existing';
+              existingUserId = existingCed.id;
+              reason = 'Ya registrado (solo se asignarán los cursos seleccionados).';
+            } else if (row.email && existingByEmail.has(row.email)) {
+              status = 'invalid';
+              reason = 'El correo ya pertenece a otro usuario registrado.';
+            }
+          }
+
+          if (row.cedula) seenCedulas.add(row.cedula);
+          if (row.email) seenEmails.add(row.email);
+
+          return {
+            ...row,
+            status,
+            reason,
+            existingUserId
+          };
+        });
+
+        res.json({
+          fileName,
+          totalRows: previewRows.length,
+          validCount: previewRows.filter((r) => r.status === 'new').length,
+          existingCount: previewRows.filter((r) => r.status === 'existing').length,
+          invalidCount: previewRows.filter((r) => r.status === 'invalid').length,
+          rows: previewRows
+        });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.post(
+    '/admin/users/import',
+    requireRole('admin'),
+    async (req: AuthenticatedRequest, res, next) => {
+      try {
+        const parsed = bulkImportUsersSchema.safeParse(req.body);
+        if (!parsed.success) {
+          res.status(400).json({
+            error: parsed.error.issues[0]?.message || 'Datos inválidos para importación masiva.',
+            issues: parsed.error.issues
+          });
+          return;
+        }
+
+        const uniqueCourseIds = Array.from(new Set(parsed.data.courseIds));
+        const validCourses: Array<{ id: string; firstLessonId: string | null }> = [];
+        for (const courseId of uniqueCourseIds) {
+          const course = await repo.findCourseById(courseId);
+          if (!course) continue;
+          const lessons = await repo.listLessonsByCourse(course.id);
+          validCourses.push({ id: course.id, firstLessonId: lessons[0]?.id ?? null });
+        }
+
+        const existingUsers = await repo.listUsers();
+        const existingByCedula = new Map(existingUsers.map((u) => [u.cedula, u]));
+        const existingByEmail = new Map(
+          existingUsers.filter((u) => u.email).map((u) => [u.email!.toLowerCase(), u])
+        );
+        const allEnrollments = await repo.listAllEnrollments();
+        const enrolledSet = new Set(allEnrollments.map((e) => `${e.userId}:${e.courseId}`));
+
+        let createdCount = 0;
+        let existingAssignedCount = 0;
+        let coursesAssignedCount = 0;
+        const createdUsers: Array<{
+          id: string;
+          name: string;
+          cedula: string;
+          department: string;
+          role: 'student' | 'instructor' | 'admin';
+          initialPassword: string;
+        }> = [];
+        const skippedRows: Array<{ cedula: string; name: string; reason: string }> = [];
+
+        for (const item of parsed.data.users) {
+          const cleanName = item.name.trim();
+          const cleanCedula = normalizeCedula(item.cedula);
+          const cleanEmail = item.email?.trim().toLowerCase() || null;
+          const cleanDepartment = item.department?.trim() || 'General';
+
+          if (cleanName.length < 2 || cleanCedula.length < 4) {
+            skippedRows.push({
+              cedula: cleanCedula || item.cedula,
+              name: cleanName || 'Sin nombre',
+              reason: 'Nombre o cédula inválida.'
+            });
+            continue;
+          }
+
+          const digitCount = cleanCedula.replace(/\D/g, '').length;
+          if (digitCount < 3) {
+            skippedRows.push({
+              cedula: cleanCedula,
+              name: cleanName,
+              reason: 'La cédula necesita al menos 3 dígitos.'
+            });
+            continue;
+          }
+
+          const existingUser = existingByCedula.get(cleanCedula);
+          if (existingUser) {
+            if (parsed.data.assignToExisting && validCourses.length > 0) {
+              let addedForUser = 0;
+              const now = new Date().toISOString();
+              for (const course of validCourses) {
+                const key = `${existingUser.id}:${course.id}`;
+                if (enrolledSet.has(key)) continue;
+                await repo.upsertEnrollment({
+                  id: `enr-${randomUUID().slice(0, 8)}`,
+                  userId: existingUser.id,
+                  courseId: course.id,
+                  enrolledAt: now,
+                  lastLessonId: course.firstLessonId,
+                  completedAt: null
+                });
+                enrolledSet.add(key);
+                addedForUser++;
+                coursesAssignedCount++;
+              }
+              if (addedForUser > 0) {
+                existingAssignedCount++;
+              } else {
+                skippedRows.push({
+                  cedula: cleanCedula,
+                  name: cleanName,
+                  reason: 'Ya existía y ya tenía asignados los cursos seleccionados.'
+                });
+              }
+            } else {
+              skippedRows.push({
+                cedula: cleanCedula,
+                name: cleanName,
+                reason: 'Ya existe un usuario con esta cédula.'
+              });
+            }
+            continue;
+          }
+
+          if (cleanEmail) {
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+              skippedRows.push({
+                cedula: cleanCedula,
+                name: cleanName,
+                reason: 'Correo electrónico inválido.'
+              });
+              continue;
+            }
+            if (existingByEmail.has(cleanEmail)) {
+              skippedRows.push({
+                cedula: cleanCedula,
+                name: cleanName,
+                reason: 'El correo ya está registrado.'
+              });
+              continue;
+            }
+          }
+
+          const initialPassword = generateDefaultPasswordFromCedula(cleanCedula);
+          const color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
+          const now = new Date().toISOString();
+          const created = await repo.createUser({
+            id: `usr-${randomUUID().slice(0, 8)}`,
+            name: cleanName,
+            cedula: cleanCedula,
+            email: cleanEmail,
+            passwordHash: hashPassword(initialPassword),
+            role: item.role,
+            department: cleanDepartment,
+            avatarColor: color,
+            createdAt: now
+          });
+
+          existingByCedula.set(created.cedula, created);
+          if (created.email) {
+            existingByEmail.set(created.email.toLowerCase(), created);
+          }
+
+          for (const course of validCourses) {
+            await repo.upsertEnrollment({
+              id: `enr-${randomUUID().slice(0, 8)}`,
+              userId: created.id,
+              courseId: course.id,
+              enrolledAt: now,
+              lastLessonId: course.firstLessonId,
+              completedAt: null
+            });
+            enrolledSet.add(`${created.id}:${course.id}`);
+            coursesAssignedCount++;
+          }
+
+          createdCount++;
+          createdUsers.push({
+            id: created.id,
+            name: created.name,
+            cedula: created.cedula,
+            department: created.department,
+            role: created.role,
+            initialPassword
+          });
+        }
+
+        res.status(201).json({
+          createdCount,
+          existingAssignedCount,
+          skippedCount: skippedRows.length,
+          coursesAssignedCount,
+          createdUsers,
+          skippedRows
+        });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
 
   router.post(
     '/admin/users',

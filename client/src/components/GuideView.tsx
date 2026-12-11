@@ -618,6 +618,18 @@ export function GuideView({ user, onGoAdmin, onGoDashboard }: GuideViewProps) {
                     puntos ni guiones) y la contraseña asignada.
                   </p>
 
+                  <div className="rounded-2xl bg-emerald-50/70 border border-emerald-200 p-4 space-y-1">
+                    <p className="text-xs font-bold text-emerald-900">
+                      Carga masiva con Excel (exclusivo Administrador)
+                    </p>
+                    <p className="text-xs text-emerald-900/85 leading-relaxed">
+                      En <strong>Usuarios y Asignaciones → Importar Excel</strong> puedes descargar
+                      la plantilla <code>.xlsx</code>, subir la lista de usuarios y asignarles los
+                      cursos ahí mismo. Su clave automática será <strong>CV + los 3 últimos
+                      dígitos de su cédula</strong> (ej. cédula 1001060235 → <code>CV235</code>).
+                    </p>
+                  </div>
+
                   <div className="overflow-x-auto rounded-2xl border border-slate-200">
                     <table className="w-full text-left text-xs sm:text-sm">
                       <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
