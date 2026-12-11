@@ -30,11 +30,18 @@ export function runViewTransition(updateFn: () => void): void {
     return;
   }
 
+  const root = document.documentElement;
+  root.dataset.vt = 'true';
+
   try {
-    doc.startViewTransition(() => {
+    const transition = doc.startViewTransition(() => {
       flushSync(updateFn);
     });
+    void transition.finished.finally(() => {
+      delete root.dataset.vt;
+    });
   } catch {
+    delete root.dataset.vt;
     updateFn();
   }
 }
