@@ -36,8 +36,16 @@ export async function initializeStorage(): Promise<StorageContext> {
     port: dbPort,
     dialect: 'mysql',
     logging: false,
+    pool: {
+      max: 10,
+      min: 0,
+      idle: 10000,
+      acquire: 30000,
+      evict: 1000
+    },
     dialectOptions: {
-      connectTimeout: 5000
+      connectTimeout: 5000,
+      enableKeepAlive: true
     }
   });
 
